@@ -33,6 +33,7 @@ const { attachSubscriptionChild, subscriptionControl } = require("./subscription
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
 const { repointDesktopEntries } = require("./desktop-entry.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
+const { createMobileAccess } = require("./mobile-gateway.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -70,11 +71,32 @@ function applyChrome(win) {
 
 /** The packaged standalone server (extraResources → Resources/server).
  *  In dev LH_DEV_URL short-circuits everything: no spawn, no packaging —
- *  the window points at the running `next dev` server (full HMR). */
+ *  the window points at the running `next dev` server (full HMR).
+ *  LH_SERVER_ENTRY points the unpackaged shell at a local `npm run build`
+ *  output instead, which is what `desktop:share` uses to run without
+ *  packaging. It must stay a relative path inside the repo: it comes from
+ *  the environment, not from the app. */
 function serverEntry() {
+	const local = process.env.LH_SERVER_ENTRY;
+	if (local) {
+		const resolved = path.resolve(__dirname, "..", local);
+		const root = path.resolve(__dirname, "..");
+		if (!resolved.startsWith(root + path.sep)) throw new Error(`LH_SERVER_ENTRY must stay inside the repo, got "${local}"`);
+		if (!fs.existsSync(resolved)) throw new Error(`LH_SERVER_ENTRY points at a missing file: ${resolved} (run \`npm run build\` first)`);
+		return resolved;
+	}
 	// extraResources ships the whole .next payload under server/standalone/
 	// (copied from .next with an explicit filter — see electron-builder.yml).
 	return path.join(process.resourcesPath, "server", "standalone", "server.js");
+}
+
+/** The title guard ships to `Resources/server-title-guard.cjs` when packaged
+ *  (electron-builder extraResources); an unpackaged shell (LH_SERVER_ENTRY)
+ *  runs the repo copy instead, next to this file. */
+function titleGuardEntry() {
+	return process.env.LH_SERVER_ENTRY
+		? path.join(__dirname, "server-title-guard.cjs")
+		: path.join(process.resourcesPath, "server-title-guard.cjs");
 }
 
 // ─── Single instance: two instances would fight over the data dir ─────────
@@ -169,6 +191,19 @@ process.on("uncaughtException", (err) => {
 	}
 });
 
+/** The Mobile Access gateway forwards to a fixed loopback port, so the
+ *  standalone server pins the same one. LH_PORT wins; without it the server
+ *  keeps the kernel-assigned port it has always used. A taken pinned port is
+ *  a startup failure on purpose: falling back to a random port would leave
+ *  the phone pointed at a dead upstream. */
+function serverPort() {
+	const pinned = process.env.LH_PORT;
+	if (pinned === undefined || pinned === "") return freePort();
+	const port = Number(pinned);
+	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`LH_PORT must be a TCP port between 1 and 65535, got "${pinned}"`);
+	return port;
+}
+
 /** A free TCP port (listen(0) → the kernel assigns one). The close→spawn
  *  race is theoretical; localhost ports are rarely contended, and a failed
  *  spawn surfaces in the health check with the child's stderr in the log. */
@@ -219,7 +254,7 @@ function startServer(port) {
 			// Only the macOS backend needs this: Next's native title setter
 			// otherwise checks this Node-mode process in as a foreground app.
 			process.platform === "darwin"
-				? ["--require", path.join(process.resourcesPath, "server-title-guard.cjs"), serverEntry()]
+				? ["--require", titleGuardEntry(), serverEntry()]
 				: [serverEntry()],
 			{
 				cwd: path.dirname(serverEntry()),
@@ -241,6 +276,11 @@ function startServer(port) {
 			},
 		);
 		serverProcess = child;
+		// spawn's "error" is separate from "exit": a failed exec (missing
+		// binary/script) emits ONLY this, never "exit" — without this line the
+		// failure escapes as a global uncaughtException and the startup limps
+		// on into a health-check timeout that names an unrelated port.
+		child.on("error", (err) => log(`server failed to start: ${err?.code ?? ""} ${err?.message ?? err}`));
 		chatgptChild = attachChatGPTChild(child, chatgpt);
 		subscriptionChild = attachSubscriptionChild(child, subscriptions);
 		const fwd = (buf) => buf.toString().trimEnd().split("\n").forEach((l) => l && log(`server: ${l}`));
@@ -709,7 +749,7 @@ async function main() {
 	// spawn, no packaging, full HMR. The rest of this shell still applies
 	// (guards, menu, single instance).
 	const devUrl = process.env.LH_DEV_URL;
-	const url = devUrl ?? `http://127.0.0.1:${await freePort()}`;
+	const url = devUrl ?? `http://127.0.0.1:${await serverPort()}`;
 	if (!devUrl) {
 		desktopAPISecret = randomBytes(32).toString("hex");
 		const ownedOrigin = new URL(url).origin;
@@ -798,6 +838,40 @@ async function main() {
 	});
 
 	installMenu();
+
+	// Mobile Access (from upstream PR 926): a desktop-owned gateway that lets a
+	// phone on the same tailnet use THIS server. It never listens on the LAN —
+	// `tailscale serve` forwards to loopback and the gateway re-checks the
+	// visitor's identity on every request. Off by default; the phone writes
+	// nothing until the owner enables it. Dev shells skip it: its upstream is
+	// the standalone server on the pinned port, not `next dev`.
+	// `origin` carries the learning server's real port, which is random in a
+	// packaged app (double-clicking the icon passes no LH_PORT). The gateway
+	// fronts whatever `origin` says; its own listener stays on 4397/4398.
+	const mobile = devUrl ? null : createMobileAccess({
+		app, BrowserWindow, session, origin: url, desktopSecret: desktopAPISecret,
+		openExternal: openExternalLink,
+		directory: DATA_DIR(),
+		diagnose: (line) => log(`mobile: ${line}`),
+		appearance: () => chromeColors(appearance).color,
+		openWebBrowser: (action) => openWebSubscriptionBrowser(action, new URL(url).origin, { openExternal: (target) => shell.openExternal(target) }),
+		updateControl: (op) => {
+			if (op === "status") return updateState;
+			if (op === "check") { checkForUpdates({ manual: true }); return null; }
+			if (op === "install") { setTimeout(() => installUpdateNow(), 250); return null; }
+			throw new Error("Unsupported update control.");
+		},
+	});
+	if (mobile) await mobile.initialize();
+	ipcMain.handle("lh:mobile:control", async (event, command) => {
+		if (!mobile) throw new Error("Mobile Access is unavailable in the development shell.");
+		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) throw new Error("Untrusted desktop request.");
+		if (command?.op === "status") return mobile.status();
+		if (command?.op === "refresh") return mobile.refresh();
+		if (command?.op === "enable" && typeof command.enabled === "boolean") return mobile.setEnabled(command.enabled);
+		if (command?.op === "preview") { await mobile.openPreview(command.size); return mobile.status(); }
+		throw new Error("Unsupported Mobile Access control.");
+	});
 
 	// Auto-update (Wave C): wire the updater before the window so the
 	// banner channel is live from first paint; the first check and the 24h

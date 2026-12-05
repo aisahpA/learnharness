@@ -33,6 +33,9 @@ import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { InteractionLayersProvider, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { StartupMessage, type StartupMessageOffer } from "@/components/startup-message";
+// Mobile Access (upstream PR 926): the drawer layout and the phone runtime.
+import { MobileRuntime, useMobileLayout } from "@/components/mobile-runtime";
+import type { MobileAccessStatus } from "@/lib/mobile-access";
 
 /**
  * Toggleable sidebar — NOT a modal drawer: no backdrop, no focus theft. It
@@ -100,13 +103,21 @@ declare global {
 			onOpenSettings?: (cb: (section: string) => void) => () => void;
 			takeStartupMessage?: () => Promise<StartupMessageOffer | null>;
 			dismissStartupMessage?: (id: string) => Promise<boolean>;
+			/** Mobile Access gateway (electron/mobile-gateway.cjs) — desktop only. */
+			mobile?: {
+				status: () => Promise<MobileAccessStatus>;
+				refresh: () => Promise<MobileAccessStatus>;
+				enable: (enabled: boolean) => Promise<MobileAccessStatus>;
+				preview: (size: string) => Promise<MobileAccessStatus>;
+			};
 		};
 	}
 }
 
-const SidebarContext = createContext<{ open: boolean; toggle: () => void }>({
+const SidebarContext = createContext<{ open: boolean; toggle: () => void; close: () => void }>({
 	open: false,
 	toggle: () => {},
+	close: () => {},
 });
 
 export function useSidebar() {
@@ -114,6 +125,12 @@ export function useSidebar() {
 }
 
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
+	// Phone layout: the sidebar is a drawer with its own open state, so the
+	// desktop preference (localStorage) survives untouched.
+	const mobile = useMobileLayout();
+	const pathname = usePathname();
+	const [mobileOpen, setMobileOpen] = useState(false);
+	useEffect(() => { setMobileOpen(false); }, [pathname, mobile]);
 	useEffect(() => {
 		const bridge = window.lh?.chatgpt;
 		if (!bridge) return;
@@ -170,6 +187,8 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	}, []);
 
 	const toggle = useCallback(() => {
+		// On a phone there is no window to widen: the sidebar is a drawer.
+		if (mobile) { setMobileOpen((value) => !value); return; }
 		// Opening while narrow (auto-closed, or the user's own closed-at-
 		// narrow): ask the shell to widen to the threshold — the resize
 		// listener flips `narrow` and the sidebar appears. The preference
@@ -185,7 +204,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 			localStorage.setItem(STORAGE_KEY, v ? "0" : "1");
 			return !v;
 		});
-	}, [narrow, open]);
+	}, [narrow, open, mobile]);
+	const close = useCallback(() => {
+		if (mobile) setMobileOpen(false);
+		else { setOpen(false); localStorage.setItem(STORAGE_KEY, "0"); }
+	}, [mobile]);
 
 	// ⌘B: the global shortcut dispatches kbdEventForAction("toggle-sidebar")
 	// and the context answers on exactly that name — the shared spelling
@@ -201,9 +224,9 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	}, [toggle]);
 
 	return (
-		<SidebarContext.Provider value={{ open: open && !narrow, toggle }}>
+		<SidebarContext.Provider value={{ open: mobile ? mobileOpen : open && !narrow, toggle, close }}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
-			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
+			<div className={cn("lh-app-shell flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
 		</SidebarContext.Provider>
 	);
 }
@@ -421,7 +444,8 @@ const KIND_FILTER_KEY = "lh:session-kind-filter";
 function SessionsSidebar() {
 	const { appearance: { compactSessionList } } = useAppearance();
 	const interactions = useInteractionLayers();
-	const { open, toggle } = useSidebar();
+	const { open, toggle, close } = useSidebar();
+	const mobile = useMobileLayout();
 	const [chats, setChats] = useState<ChatListItem[] | null>(null);
 	const [query, setQuery] = useState("");
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
@@ -823,7 +847,7 @@ function SessionsSidebar() {
 		);
 	});
 
-	return (
+	const panel = (
 		<aside
 			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
@@ -1191,6 +1215,23 @@ function SessionsSidebar() {
 				/>
 			</aside>
 	);
+	// Phone: the same panel inside a drawer that dims the page and closes on
+	// a tap outside. The desktop frame keeps the inline sidebar — never a
+	// backdrop there, so its no-focus-theft behaviour is unchanged.
+	if (!mobile) return panel;
+	return (
+		<div className="lh-mobile-drawer-shell">
+			{open && (
+				<button
+					type="button"
+					aria-label="Close sidebar"
+					className="lh-mobile-drawer-backdrop"
+					onClick={close}
+				/>
+			)}
+			<div className={cn("lh-mobile-drawer", open ? "lh-mobile-drawer-open" : "")}>{panel}</div>
+		</div>
+	);
 }
 
 /** The app frame: sidebar inline + content. Rendered once in the root layout. */
@@ -1207,6 +1248,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 				    after the content in the tree, but it's window-level so order only
 				    matters for the events it dispatches, never for DOM priority. */}
 				<KeyboardShortcuts />
+				{/* Phone viewport tracking + the mobile layout attribute (PR 926). */}
+				<MobileRuntime />
 				<PluginWidgets />
 				<StartupMessage />
 			</SettingsDialogProvider></InteractionLayersProvider>

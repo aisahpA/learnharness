@@ -42,6 +42,29 @@ npm run dev -- -H 0.0.0.0     # then browse to http://<this machine's IP>:3000
 
 The API accepts `localhost` and IP addresses as the host name. To use any other name (`mymac.local`, a reverse-proxy domain), list it in `LH_ALLOWED_HOSTS`. Browser writes must come from the same origin as the page.
 
+### A phone on your tailnet (Mobile Access)
+
+The desktop app owns a **Mobile Access gateway** (`electron/mobile-gateway.cjs`) so a phone can use the same chats and the same data — no sync, no second copy. It is off by default and never listens on the LAN: `tailscale serve` terminates TLS on this machine and forwards to loopback, and the gateway re-checks on **every** request that the visitor is a device on your own tailnet account (same login, no tag, not expired) plus that the incoming request came through Tailscale over HTTPS. The page, `/api`, uploads, SSE and WebSocket all pass through; the gateway supplies the desktop capability header so the phone talks to the real server rather than a second-class web mode.
+
+Only the **production** (standalone) server can be shared. `LH_PORT` pins the server to a chosen port; a pinned port that is taken aborts startup instead of silently falling back to a random port. Do not pin it to `4397`/`4398` — those are the gateway's own listeners — so `npm run desktop:share` uses `4396` and the gateway forwards to whatever port `origin` carries.
+
+```sh
+npm run desktop:share   # build, then start Electron with LH_PORT=4396
+```
+
+Then, once, from the same machine:
+
+```sh
+tailscale serve --bg --https=9443 http://127.0.0.1:4397
+tailscale serve --bg --tcp=9081 --proxy-protocol=1 tcp://127.0.0.1:4398
+```
+
+The second command is the **direct link** (`http://100.x.y.z:9081`, no Tailscale DNS needed on the phone). Open Settings → Mobile Access in the desktop app, enable it, and open the shown direct link on the phone (select and copy it, or type the short `http://100.x.y.z:9081` form). `tailscale serve status` prints both mappings; the desktop status panel shows the exact commands it expects, so a mismatched mapping is visible rather than mysterious.
+
+The phone can change app settings — the gateway proxies the whole API. The mobile layout is this repo's own (`app/mobile.css` + `components/mobile-runtime.tsx`, with the sidebar turning into a drawer): the home-screen share pill is **not** wired in yet, so the Settings → Mobile Access section is the desktop entry point for enabling the gateway.
+
+The gateway reads the tailnet by running the Tailscale CLI (`/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json`). On macOS that CLI answers through the Tailscale GUI's XPC service, and **macOS only lets a code-signed client talk to that service** — an unsigned build gets `The Tailscale GUI failed to start: … (Tailscale.CLIError error 3.)` and every phone request is refused with `Connect to Tailscale with the same account as this PC.` The terminal hides this, because `zsh` is signed and trusted. `npm run desktop:dist:x64` therefore builds an **unsigned** app (`--config.mac.identity=null --config.mac.notarize=false`) and stops at the App; on a Mac where the unsigned bundle cannot reach the XPC service, sign the copy in `/Applications` by hand: `codesign --force --deep --sign - --options= --entitlements build/entitlements.mac.plist /Applications/LearnHarness.app`. Ad-hoc signing and the hardened runtime cannot be combined: dyld only maps a library with a Team ID into a hardened process, so signing with `hardenedRuntime: true` aborts at launch with `@rpath/Electron Framework.framework/Electron Framework … not valid for use in process: mapped file has no Team ID`; add `--options=` (drop the runtime flag) as shown above.
+
 ## Configuration
 
 Nonsecret settings are deltas in `<data root>/settings.json`; absent values resolve through `src/core/settings.ts` and `settings-resolution.ts`. Models and role overrides are settings, not environment variables. [Prompt overrides](../src/agent/prompts/README.md) live under `<data root>/prompts/` and require explicit enable switches.
@@ -55,6 +78,7 @@ Nonsecret settings are deltas in `<data root>/settings.json`; absent values reso
 | `DEEPGRAM_API_KEY` | Optional dictation token minting. |
 | `CHROME_PATH` | Chrome/Chromium executable fallback for demo verification; Electron's browser helper is primary. No extra Chromium is downloaded. |
 | `LH_ALLOWED_HOSTS` | Browser-only mode: extra host names the API accepts besides `localhost` and IP addresses. Comma-separated, case-insensitive, port ignored, no wildcards. |
+| `LH_PORT` | Standalone desktop server port. Unset keeps a kernel-assigned port; `npm run desktop:share` pins it to `4396`, never to the gateway's `4397`/`4398`. |
 
 Ordinary Next development can read `.env.local`. Real environment keys take precedence over saved keys. Saved auth is restrictive-permission plaintext, not an encrypted vault. Packaged Electron sets separate data/auth locations under `userData`; it does not use the repo development profile.
 

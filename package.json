@@ -23,6 +23,7 @@
 		"plugins:build-authoring": "node scripts/build-plugin-authoring.mjs",
 		"plugins:build-core": "node scripts/build-core-plugins.mjs",
 		"desktop:dev": "concurrently -k \"npm run dev\" \"LH_DEV_URL=http://localhost:3000 electron .\"",
+		"desktop:share": "LH_PORT=4396 LH_SERVER_ENTRY=.next/standalone/server.js npm run build && node scripts/build-server.mjs && LH_PORT=4396 LH_SERVER_ENTRY=.next/standalone/server.js electron .",
 		"dev:fresh": "bash scripts/dev-fresh.sh",
 		"build:desktop": "node scripts/clean-dist.mjs && npm run build && node scripts/smoke-provider-runtime.mjs && node scripts/build-server.mjs && node scripts/smoke-server.mjs",
 		"desktop:dist:x64": "node scripts/desktop-dist-x64.mjs",

@@ -109,6 +109,7 @@ function boot() {
 	let ready!: () => void, fail!: (error: Error) => void;
 	const readiness = new Promise<void>((resolve, reject) => { ready = resolve; fail = reject; });
 	const windows: string[] = [], exits: number[] = [], logs: string[] = [], probes: { url: string; signal: AbortSignal }[] = [];
+	let gatewayCalls = 0;
 	const app = Object.assign(new EventEmitter(), {
 		setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => false,
 		quit() {}, whenReady: async () => {}, exit: (code: number) => exits.push(code), isPackaged: false,
@@ -125,6 +126,7 @@ function boot() {
 	const context = {
 		require: (id: string) => id === "electron" ? electron : id === "node:fs" ? { mkdirSync() {}, appendFileSync() {} }
 			: id === "./appearance-chrome.cjs" ? { ...mainRequire(id), readAppearance: () => ({ mode: "dark", background: "#141414" }) }
+			: id === "./mobile-gateway.cjs" ? { createMobileAccess: () => { gatewayCalls += 1; return null; } }
 			: id === "./dev-server-readiness.cjs" ? { waitForDevServer: (url: string, { signal }: { signal: AbortSignal }) => {
 				probes.push({ url, signal }); signal.addEventListener("abort", () => fail(signal.reason), { once: true }); return readiness;
 			} } : mainRequire(id),
@@ -134,7 +136,7 @@ function boot() {
 	};
 	runInNewContext(mainSource, context, { filename: mainFile });
 	const done = runInNewContext("main()", context) as Promise<void>;
-	return { app, windows, exits, logs, probes, ready, fail, done };
+	return { app, windows, exits, logs, probes, ready, fail, done, gatewayCalls: () => gatewayCalls };
 }
 
 describe("real Electron main dev startup wiring", () => {
@@ -162,5 +164,10 @@ describe("real Electron main dev startup wiring", () => {
 		const f = boot(); await delay(0); assert.equal(f.probes.length, 1);
 		f.ready(); f.app.emit("before-quit"); await f.done;
 		assert.deepEqual(f.windows, []); assert.deepEqual(f.exits, []);
+	});
+	it("dev mode never assembles the mobile gateway, which owns no dev listener", async () => {
+		const f = boot(); await delay(0);
+		f.ready(); await f.done;
+		assert.equal(f.gatewayCalls(), 0, "the gateway assumes a fixed production upstream");
 	});
 });
