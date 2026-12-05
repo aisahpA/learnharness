@@ -1,0 +1,22 @@
+# Local-only Intel (macOS x64) overlay. Used by `npm run desktop:dist:x64`;
+# the upstream arm64 release path (electron-builder.yml alone) is untouched.
+#
+# WHY an overlay instead of editing electron-builder.yml: builder MERGES
+# arrays by concatenation, so adding x64 next to the arm64 entries would
+# break arm64 artifact names and the release gate's expected-asset set.
+#
+# The `target` below is a single OBJECT, not a list, and that is what keeps
+# the inherited arm64 entries out: a YAML list here would be concatenated
+# with the parent's list and build both architectures. An object replaces
+# the parent value outright. `default` expands to the platform defaults
+# (DMG + ZIP), so the artifact set still follows the parent's list.
+extends: ./electron-builder.yml
+mac:
+  # Static full-resolution artwork. The inherited icon is the Icon Composer
+  # document (build/icon.icon), which only compiles with macOS 26 + actool;
+  # an Intel Mac cannot run macOS 26, so the pre-packed icns is the icon.
+  # after-pack.cjs skips its own icns swap when it sees a static icon here.
+  icon: build/icon.icns
+  target:
+    target: default
+    arch: x64

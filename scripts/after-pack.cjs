@@ -14,11 +14,15 @@
 //
 // Windows/Linux builds return immediately (their icons are static files:
 // build/icon.ico / build/icon.png).
+// So does the local Intel overlay
+// (electron-builder.mac-x64.yml), which sets mac.icon to the static
+// build/icon.icns directly — copying it over itself would be a no-op at best.
 const fs = require("node:fs");
 const path = require("node:path");
 
 module.exports = async function afterPack(context) {
 	if (context.electronPlatformName !== "darwin") return;
+	if (!context.packager.platformSpecificBuildOptions.icon?.endsWith(".icon")) return;
 	const appBundle = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
 	const target = path.join(appBundle, "Contents", "Resources", "icon.icns");
 	const source = path.join(context.packager.info.projectDir, "build", "icon.icns");
