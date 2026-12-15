@@ -10,6 +10,8 @@ data/
 !.env.example
 !.env.*.example
 .memory/
+.agents/
+.npm-cache/
 SCOPE.md
 # raw real-data import sources (user directive 2026-09-13: never commit)
 real-data-extraction/
