@@ -14,7 +14,7 @@
 //
 // Usage: npm run desktop:dist:x64
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import * as path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -35,7 +35,7 @@ step("node scripts/before-pack.cjs x64");
 //    both smoke runs. Identical to the first half of `desktop:dist`.
 step("npm run build:desktop");
 
-// 3) Package: DMG + ZIP for x64, unsigned, never published.
+// 3) Package: unpacked .app only (dir target), unsigned, never published.
 step(
 	[
 		"CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder",
@@ -49,7 +49,4 @@ step(
 //    clearing it here keeps the local install click-through.
 if (existsSync(APP)) step(`xattr -cr "${APP}"`);
 
-const version = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
-const dmg = path.join(ROOT, "dist", `LearnHarness-${version}.dmg`);
 console.log("[desktop:dist:x64] done — app:", APP);
-console.log("[desktop:dist:x64] dmg:", existsSync(dmg) ? dmg : "see dist/*.dmg");

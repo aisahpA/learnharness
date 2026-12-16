@@ -8,8 +8,8 @@
 # The `target` below is a single OBJECT, not a list, and that is what keeps
 # the inherited arm64 entries out: a YAML list here would be concatenated
 # with the parent's list and build both architectures. An object replaces
-# the parent value outright. `default` expands to the platform defaults
-# (DMG + ZIP), so the artifact set still follows the parent's list.
+# the parent value outright. `dir` produces only the unpacked .app
+# (dist/mac/LearnHarness.app) — no DMG, no ZIP.
 extends: ./electron-builder.yml
 mac:
   # Static full-resolution artwork. The inherited icon is the Icon Composer
@@ -18,5 +18,5 @@ mac:
   # after-pack.cjs skips its own icns swap when it sees a static icon here.
   icon: build/icon.icns
   target:
-    target: default
+    target: dir
     arch: x64
