@@ -9,6 +9,7 @@ import { customSttKey } from "./custom-stt-key.ts";
 import { deepSeekCustomTranscription, isDeepSeekCustomBaseUrl } from "./deepseek-stt.ts";
 import { keyValue } from "./keys.ts";
 import { transcribeParakeet } from "./local-stt/http.ts";
+import { isQwenAudioCustomBaseUrl, qwenAudioCustomTranscription } from "./qwen-audio-stt.ts";
 
 type Config = Required<DictationSettings>;
 const HEADER_LIMIT = 8192;
@@ -162,6 +163,9 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 		}
 		if (engine === "custom" && isDeepSeekCustomBaseUrl(config.customBaseUrl)) {
 			return deepSeekCustomTranscription({ pcm, config, signal, requestSignal: request.signal, fetchFn: deps.fetchFn });
+		}
+		if (engine === "custom" && isQwenAudioCustomBaseUrl(config.customBaseUrl)) {
+			return qwenAudioCustomTranscription({ pcm, config, signal, requestSignal: request.signal, fetchFn: deps.fetchFn });
 		}
 		const key = engine === "custom" ? customSttKey(config.customBaseUrl) : keyValue(engine === "openai" ? "OPENAI_API_KEY" : "GROQ_API_KEY");
 		const label = engine === "openai" ? "OpenAI" : engine === "groq" ? "Groq" : "Custom transcription server";
