@@ -6,6 +6,7 @@ import { resolveSettings } from "../core/settings-resolution.ts";
 import { readSettings } from "../store/settings.ts";
 import { apiRequestRefusal } from "./desktop-access.ts";
 import { customSttKey } from "./custom-stt-key.ts";
+import { deepSeekCustomTranscription, isDeepSeekCustomBaseUrl } from "./deepseek-stt.ts";
 import { keyValue } from "./keys.ts";
 import { transcribeParakeet } from "./local-stt/http.ts";
 
@@ -158,6 +159,9 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 			const text = await deps.local(pcm, signal);
 			signal.throwIfAborted();
 			return response({ text });
+		}
+		if (engine === "custom" && isDeepSeekCustomBaseUrl(config.customBaseUrl)) {
+			return deepSeekCustomTranscription({ pcm, config, signal, requestSignal: request.signal, fetchFn: deps.fetchFn });
 		}
 		const key = engine === "custom" ? customSttKey(config.customBaseUrl) : keyValue(engine === "openai" ? "OPENAI_API_KEY" : "GROQ_API_KEY");
 		const label = engine === "openai" ? "OpenAI" : engine === "groq" ? "Groq" : "Custom transcription server";
