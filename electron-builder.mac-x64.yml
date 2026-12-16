@@ -17,6 +17,14 @@ mac:
   # an Intel Mac cannot run macOS 26, so the pre-packed icns is the icon.
   # after-pack.cjs skips its own icns swap when it sees a static icon here.
   icon: build/icon.icns
+  # Local builds have no Developer ID certificate. Ad-hoc signing ("-") still
+  # gives the app a code identity for macOS TCC, which is required for the
+  # microphone permission prompt; without it the app captures silence.
+  # Hardened runtime is disabled because ad-hoc signing plus hardened runtime
+  # rejects Electron's pre-signed frameworks unless library validation is
+  # disabled (see electron-builder's MacConfiguration docs).
+  identity: "-"
+  hardenedRuntime: false
   target:
     target: dir
     arch: x64

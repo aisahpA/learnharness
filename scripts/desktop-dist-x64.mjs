@@ -10,7 +10,9 @@
 // server smoke). Upstream keeps adding to that sequence; sharing the one
 // script means this build follows those changes instead of silently
 // packaging a stale copy of them. Only packaging differs here: x64 instead
-// of arm64, and unsigned (no Developer ID certificate, no notarization).
+// of arm64, and ad-hoc signed (no Developer ID certificate, no notarization).
+// Ad-hoc signing is what lets macOS TCC show the microphone permission prompt
+// for a locally built app; an unsigned build receives silent audio instead.
 //
 // Usage: npm run desktop:dist:x64
 import { spawnSync } from "node:child_process";
@@ -35,18 +37,19 @@ step("node scripts/before-pack.cjs x64");
 //    both smoke runs. Identical to the first half of `desktop:dist`.
 step("npm run build:desktop");
 
-// 3) Package: unpacked .app only (dir target), unsigned, never published.
+// 3) Package: unpacked .app only (dir target), ad-hoc signed, never published.
+//    Identity and hardenedRuntime live in electron-builder.mac-x64.yml.
 step(
 	[
 		"CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder",
 		"--config electron-builder.mac-x64.yml --mac --x64",
-		"--config.mac.identity=null --config.mac.notarize=false",
+		"--config.mac.notarize=false",
 		"--publish never",
 	].join(" "),
 );
 
-// 4) An unsigned app keeps the quarantine xattr when this copy is launched;
-//    clearing it here keeps the local install click-through.
+// 4) Clear the quarantine xattr when this copy is launched; ad-hoc signing is
+//    not notarization, so a copied app can still carry the download marker.
 if (existsSync(APP)) step(`xattr -cr "${APP}"`);
 
 console.log("[desktop:dist:x64] done — app:", APP);
